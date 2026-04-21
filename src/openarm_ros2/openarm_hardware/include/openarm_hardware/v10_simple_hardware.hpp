@@ -1,3 +1,5 @@
+// include/openarm_hardware/v10_simple_hardware.hpp
+
 // Copyright 2025 Enactic, Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,31 +16,30 @@
 
 #pragma once
 
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <memory>
-#include <openarm/can/socket/openarm.hpp>
-#include <openarm/damiao_motor/dm_motor_constants.hpp>
 #include <string>
 #include <vector>
-#include <array>
+
+#include <openarm/can/socket/openarm.hpp>
+#include <openarm/damiao_motor/dm_motor_constants.hpp>
 
 #include "hardware_interface/handle.hpp"
 #include "hardware_interface/hardware_info.hpp"
 #include "hardware_interface/system_interface.hpp"
 #include "hardware_interface/types/hardware_interface_return_values.hpp"
 #include "openarm_hardware/visibility_control.h"
+#include "rclcpp/executors/single_threaded_executor.hpp"
 #include "rclcpp/macros.hpp"
+#include "rclcpp/node.hpp"
+#include "rclcpp/subscription.hpp"
 #include "rclcpp_lifecycle/state.hpp"
+#include "std_msgs/msg/bool.hpp"
 
 namespace openarm_hardware {
 
-/**
- * @brief Simplified OpenArm V10 Hardware Interface
- *
- * This is a simplified version that uses the OpenArm CAN API directly,
- * following the pattern from full_arm.cpp example. Much simpler than
- * the original implementation.
- */
 class OpenArm_v10HW : public hardware_interface::SystemInterface {
  public:
   OpenArm_v10HW();
@@ -68,16 +69,14 @@ class OpenArm_v10HW : public hardware_interface::SystemInterface {
       const rclcpp_lifecycle::State& previous_state) override;
 
   TEMPLATES__ROS2_CONTROL__VISIBILITY_PUBLIC
-  hardware_interface::return_type read(const rclcpp::Time& time,
-                                       const rclcpp::Duration& period) override;
+  hardware_interface::return_type read(
+      const rclcpp::Time& time, const rclcpp::Duration& period) override;
 
   TEMPLATES__ROS2_CONTROL__VISIBILITY_PUBLIC
   hardware_interface::return_type write(
       const rclcpp::Time& time, const rclcpp::Duration& period) override;
 
  private:
-
-  // V10 default configuration
   static constexpr size_t ARM_DOF = 7;
   static constexpr bool ENABLE_GRIPPER = true;
 
@@ -92,45 +91,75 @@ class OpenArm_v10HW : public hardware_interface::SystemInterface {
       openarm::damiao_motor::MotorType::DM4310   // Joint 7
   };
 
-  const std::vector<uint32_t> DEFAULT_SEND_CAN_IDS = {0x01, 0x02, 0x03, 0x04,
-                                                      0x05, 0x06, 0x07};
-  const std::vector<uint32_t> DEFAULT_RECV_CAN_IDS = {0x11, 0x12, 0x13, 0x14,
-                                                      0x15, 0x16, 0x17};
+  const std::vector<uint32_t> DEFAULT_SEND_CAN_IDS = {
+      0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07};
+  const std::vector<uint32_t> DEFAULT_RECV_CAN_IDS = {
+      0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17};
 
   const openarm::damiao_motor::MotorType DEFAULT_GRIPPER_MOTOR_TYPE =
       openarm::damiao_motor::MotorType::DM4310;
   const uint32_t DEFAULT_GRIPPER_SEND_CAN_ID = 0x08;
   const uint32_t DEFAULT_GRIPPER_RECV_CAN_ID = 0x18;
 
-  // Default gains
-  const std::vector<double> DEFAULT_KP = {20.0, 20.0, 20.0, 20.0,
-                                          10.0,  5.0,  5.0};
-  const std::vector<double> DEFAULT_KD = {0.5, 0.5, 0.5, 0.5,
-                                          0.2,  0.2, 0.2};
+//   Normal gains
+//   const std::array<double, ARM_DOF> DEFAULT_KP = {
+//       {20.0, 20.0, 20.0, 20.0, 10.0, 5.0, 5.0}};
+//   const std::array<double, ARM_DOF> DEFAULT_KD = {
+//       {0.5, 0.5, 0.5, 0.5, 0.2, 0.2, 0.2}};
 
+  const std::array<double, ARM_DOF> DEFAULT_KP = {
+      {130.0, 130.0, 240.0, 240.0, 24.0, 31.0, 25.0}};
+  const std::array<double, ARM_DOF> DEFAULT_KD = {
+      {0.8, 0.8, 3.0, 3.0, 0.2, 0.2, 0.2}};
+
+  // Teach gains for arm
+  const std::array<double, ARM_DOF> TEACH_KP = {
+      {1.0, 1.0, 1.0, 1.0, 0.1, 0.1, 0.1}};
+  const std::array<double, ARM_DOF> TEACH_KD = {
+      {0.1, 0.1, 0.1, 0.1, 0.05, 0.05, 0.05}};
+
+  // Gripper mapping constants
   const double GRIPPER_JOINT_0_POSITION = 0.044;
   const double GRIPPER_JOINT_1_POSITION = 0.0;
   const double GRIPPER_MOTOR_0_RADIANS = 0.0;
   const double GRIPPER_MOTOR_1_RADIANS = -1.0472;
-  const double GRIPPER_DEFAULT_KP = 5.0;
-  const double GRIPPER_DEFAULT_KD = 0.1;
 
-    // arm joints 的方向定义：用于 motor <-> ros joint 空间映射
+  // Gripper normal gains
+  const double GRIPPER_DEFAULT_KP = 16.0;
+  const double GRIPPER_DEFAULT_KD = 0.2;
+
+  // Teach mode gripper behavior:
+  // true  -> release holding (kp=0, kd=0)
+  // false -> soft hold (use GRIPPER_TEACH_KP/KD)
+  const bool GRIPPER_TEACH_RELEASE = true;
+  const double GRIPPER_TEACH_KP = 0.8;
+  const double GRIPPER_TEACH_KD = 0.02;
+
+  // arm joints direction: motor <-> ros joint mapping
   std::array<double, ARM_DOF> joint_signs_{
       {+1.0, +1.0, +1.0, +1.0, +1.0, +1.0, +1.0}};
 
-  // arm joints 安全限幅（单位：rad）
+  // arm joint safety limits (rad) in ROS joint space
   std::array<double, ARM_DOF> joint_lower_limits_{
       {-1.3, 0.0, -1.5, 0.0, -1.5, -0.7, -1.5}};
-
   std::array<double, ARM_DOF> joint_upper_limits_{
       {3.4, 1.7, 1.5, 2.4, 1.5, 0.7, 1.5}};
 
   // Configuration
   std::string can_interface_;
   std::string arm_prefix_;
-  bool hand_;
-  bool can_fd_;
+  bool hand_{ENABLE_GRIPPER};
+  bool can_fd_{false};
+
+  // Teach mode
+  bool teach_mode_{false};
+  bool first_read_done_{false};
+  std::string teach_mode_topic_;
+
+  rclcpp::Node::SharedPtr teach_mode_node_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr teach_mode_sub_;
+  std::shared_ptr<rclcpp::executors::SingleThreadedExecutor>
+      teach_mode_executor_;
 
   // OpenArm instance
   std::unique_ptr<openarm::can::socket::OpenArm> openarm_;
@@ -148,6 +177,7 @@ class OpenArm_v10HW : public hardware_interface::SystemInterface {
 
   bool parse_config(const hardware_interface::HardwareInfo& info);
   void generate_joint_names();
+  void copy_states_to_commands();
 
   // Gripper mapping functions
   double joint_to_motor_radians(double joint_value);
